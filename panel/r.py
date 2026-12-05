@@ -110,7 +110,18 @@ def migrated_settings() -> dict:
 
 
 def api_json(method: str, url: str, payload=None, admin_token: str = "") -> dict:
-    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    # Cloudflare 1010 rejects Python urllib's default signature. The panel is a
+    # desktop administrator client, so identify it with the same stable browser
+    # headers used by the generated userscripts.
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+        "Sec-CH-UA": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+        "Sec-CH-UA-Mobile": "?0",
+        "Sec-CH-UA-Platform": '"Windows"',
+    }
     if admin_token:
         headers["X-Admin-Token"] = admin_token
     body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
