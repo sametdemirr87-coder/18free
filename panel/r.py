@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 import threading
@@ -66,9 +67,16 @@ def bee_template() -> str:
     source = miner_panel.CLIENT_TEMPLATE
     source = source.replace("minerbytsfree", "nexus_beemining")
     source = source.replace("MinerByts", "BeeMining")
+    source = source.replace("Nexus Free Bot", "BeeMining Nexus Bot")
+    source = source.replace("VIP ACCESS PANEL", "BEE MINING PRIVATE ACCESS")
+    source = source.replace("UNLOCK BOT", "UNLOCK BEE BOT")
     source = source.replace("https://minerbyts.com/games*", "https://beemining.online/*")
     source = source.replace("// @match        https://minerbyts.com/ptc*\n", "")
     source = source.replace("apiUrl('/api/", "apiUrl('/beemining/api/")
+    # The downloaded bot expects Tampermonkey's unsafeWindow variable. An
+    # indirect eval runs in the page global where that name does not exist.
+    # Pass the real page window explicitly into the downloaded Bee bot.
+    source = source.replace("(0, eval)(code);", "(new Function('unsafeWindow', code))(window);")
     return source
 
 
@@ -225,6 +233,18 @@ class BotTab(ttk.Frame):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, anchor="w")
         self.tree.grid(row=1, column=0, sticky="nsew", padx=12)
+        self.tree.bind("<Button-3>", self.open_context_menu)
+        self.tree.bind("<Double-1>", lambda _event: self.copy_key())
+        self.context_menu = tk.Menu(self, tearoff=False, bg="#101a30", fg=COLORS["text"], activebackground="#275080", activeforeground="white", bd=0)
+        self.context_menu.add_command(label="📋  Key'i Kopyala", command=self.copy_key)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="⏻  Aktif / Pasif", command=self.toggle)
+        self.context_menu.add_command(label="🔑  Key Değiştir", command=self.rotate_key)
+        self.context_menu.add_command(label="↺  Hesap Bağını Sıfırla", command=self.reset_account)
+        self.context_menu.add_command(label="🛡  F12 Damgasını Temizle", command=self.clear_tamper)
+        self.context_menu.add_command(label="📂  Script Konumunu Aç", command=self.open_script_location)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="🗑  Lisansı Sil", command=self.delete)
         actions = tk.Frame(listing, bg=COLORS["panel"])
         actions.grid(row=2, column=0, sticky="ew", padx=12, pady=12)
         for text, command, kind in (("📋 Key", self.copy_key, "ghost"), ("⏻ Aktif/Pasif", self.toggle, "cyan"), ("🔑 Key Değiştir", self.rotate_key, "violet"), ("↺ Hesabı Sıfırla", self.reset_account, "ghost"), ("F12 Temizle", self.clear_tamper, "ghost"), ("🗑 Sil", self.delete, "danger")):
@@ -339,6 +359,25 @@ class BotTab(ttk.Frame):
         wanted = selected[0]
         return next((row for row in self.rows if str(row.get("id")) == wanted), None)
 
+    def open_context_menu(self, event):
+        row_id = self.tree.identify_row(event.y)
+        if not row_id:
+            return
+        self.tree.selection_set(row_id)
+        self.tree.focus(row_id)
+        self.context_menu.tk_popup(event.x_root, event.y_root)
+
+    def open_script_location(self):
+        row = self.selected()
+        if not row:
+            return
+        out_dir = GENERATED_ROOT / self.spec.key
+        index = read_json(out_dir / "index.json", {})
+        script = Path(str(index.get(str(row.get("id") or ""), "")))
+        target = script.parent if script.is_file() else out_dir
+        target.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(target))
+
     def next_name(self):
         used = {str(x.get("name", "")).lower() for x in self.rows}
         number = 1
@@ -439,12 +478,14 @@ class VipPanel(tk.Tk):
         block = tk.Frame(brand, bg="#080e1d"); block.pack(side="left")
         tk.Label(block, text="NEXUS VIP", bg="#080e1d", fg=COLORS["text"], font=("Segoe UI Semibold", 19)).pack(anchor="w")
         tk.Label(block, text="MULTI-BOT LICENSE & DEPLOYMENT CORE", bg="#080e1d", fg=COLORS["violet"], font=("Consolas", 8)).pack(anchor="w")
-        connect = tk.Frame(header, bg="#080e1d"); connect.pack(side="right", padx=20, pady=12)
-        tk.Label(connect, text="SUNUCU", bg="#080e1d", fg=COLORS["muted"], font=("Segoe UI", 8)).grid(row=0, column=0, sticky="w")
-        tk.Entry(connect, textvariable=self.server_url, width=42, bg="#050914", fg=COLORS["text"], insertbackground=COLORS["cyan"], relief="flat").grid(row=1, column=0, ipady=6, padx=(0, 8))
-        tk.Label(connect, text="ADMIN TOKEN", bg="#080e1d", fg=COLORS["muted"], font=("Segoe UI", 8)).grid(row=0, column=1, sticky="w")
-        tk.Entry(connect, textvariable=self.admin_token, width=24, show="•", bg="#050914", fg=COLORS["text"], insertbackground=COLORS["cyan"], relief="flat").grid(row=1, column=1, ipady=6, padx=(0, 8))
-        self.button(connect, "💾 Kaydet", self.save_settings, "cyan").grid(row=1, column=2)
+        connect = tk.Frame(header, bg="#080e1d"); connect.pack(side="right", padx=22, pady=13)
+        live = tk.Frame(connect, bg="#0d2b25", highlightbackground="#235f50", highlightthickness=1)
+        live.pack(side="left", padx=6)
+        tk.Label(live, text="●", bg="#0d2b25", fg=COLORS["green"], font=("Segoe UI", 11)).pack(side="left", padx=(12, 5), pady=9)
+        tk.Label(live, text="CANLI SUNUCU", bg="#0d2b25", fg="#b9ffe0", font=("Segoe UI Semibold", 9)).pack(side="left", padx=(0, 12))
+        badge = tk.Frame(connect, bg="#151d34", highlightbackground=COLORS["line"], highlightthickness=1)
+        badge.pack(side="left", padx=6)
+        tk.Label(badge, text="6 BOT  •  TEK MERKEZ", bg="#151d34", fg=COLORS["violet"], font=("Consolas", 9, "bold")).pack(padx=14, pady=10)
         self.book = ttk.Notebook(self, style="Vip.TNotebook")
         self.book.pack(fill="both", expand=True)
         self.tabs = {}
