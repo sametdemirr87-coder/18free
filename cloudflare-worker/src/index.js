@@ -1,12 +1,19 @@
 const KEYS = {
   state: 'minerbytsfree_runtime',
+  appState: {
+    // AztlaCoin is kept outside the shared runtime blob. The Render primary
+    // keeps that blob in memory, so an older primary process could otherwise
+    // overwrite licenses created by the stateless Cloudflare secondary.
+    aztlacoin: 'aztlacoin_runtime_v1'
+  },
   router: 'nexus_router_control',
   bot: {
     minerbyts: 'minerbytsfree_bot_bundle',
     zuncia: 'zuncia_bot_bundle',
     aztlacoin: 'aztlacoin_bot_bundle',
     cryptocrops: 'cryptocrops_bot_bundle',
-    lightningminer: 'lightningminer_bot_bundle'
+    lightningminer: 'lightningminer_bot_bundle',
+    beemining: 'beemining_bot_bundle'
   },
   scripts: {
     cryptocrops: 'cryptocrops_script_packages',
@@ -14,7 +21,7 @@ const KEYS = {
   }
 };
 
-const APPS = ['minerbyts', 'zuncia', 'aztlacoin', 'cryptocrops', 'lightningminer'];
+const APPS = ['minerbyts', 'zuncia', 'aztlacoin', 'cryptocrops', 'lightningminer', 'beemining'];
 const FAILOVER_STATUS = new Set([429, 500, 502, 503, 504]);
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -30,17 +37,28 @@ export default {
       // Telegram CAPTCHA relay is owned by the Cloudflare secondary. Keep these
       // routes local even while the primary API is active, otherwise an older
       // Render deployment can answer with 404 before failover is considered.
-      if (request.method === 'POST' && url.pathname === '/cryptocrops/api/telegram/register') return withCors(await telegramRegister(request, env));
-      if (request.method === 'POST' && url.pathname === '/cryptocrops/api/telegram/captcha/create') return withCors(await telegramCaptchaCreate(request, env));
-      if (request.method === 'GET' && url.pathname === '/cryptocrops/api/telegram/captcha/status') return withCors(await telegramCaptchaStatus(request, env));
-      if (request.method === 'POST' && url.pathname === '/cryptocrops/api/telegram/captcha/solve') return withCors(await telegramCaptchaSolve(request, env));
-      if (request.method === 'POST' && url.pathname === '/cryptocrops/api/telegram/captcha/ack') return withCors(await telegramCaptchaAck(request, env));
-      if (request.method === 'POST' && url.pathname === '/cryptocrops/api/telegram/captcha/retry') return withCors(await telegramCaptchaRetry(request, env));
-      const directCaptchaProgress = url.pathname.match(/^\/cryptocrops\/api\/telegram\/captcha\/progress\/([A-Za-z0-9_-]+)$/);
+      const directTelegramApi = url.pathname.match(/^\/(cryptocrops|lightningminer)\/api\/telegram\/(register|captcha\/(?:create|status|solve|ack|retry))$/);
+      if (directTelegramApi) {
+        const telegramApp = directTelegramApi[1], telegramAction = directTelegramApi[2];
+        if (request.method === 'POST' && telegramAction === 'register') return withCors(await telegramRegister(request, env, telegramApp));
+        if (request.method === 'POST' && telegramAction === 'captcha/create') return withCors(await telegramCaptchaCreate(request, env, telegramApp));
+        if (request.method === 'GET' && telegramAction === 'captcha/status') return withCors(await telegramCaptchaStatus(request, env, telegramApp));
+        if (request.method === 'POST' && telegramAction === 'captcha/solve') return withCors(await telegramCaptchaSolve(request, env));
+        if (request.method === 'POST' && telegramAction === 'captcha/ack') return withCors(await telegramCaptchaAck(request, env, telegramApp));
+        if (request.method === 'POST' && telegramAction === 'captcha/retry') return withCors(await telegramCaptchaRetry(request, env, telegramApp));
+      }
+      const directCaptchaProgress = url.pathname.match(/^\/(?:cryptocrops|lightningminer)\/api\/telegram\/captcha\/progress\/([A-Za-z0-9_-]+)$/);
       if (request.method === 'GET' && directCaptchaProgress) return withCors(await telegramCaptchaProgress(env, directCaptchaProgress[1]));
-      const directCaptcha = url.pathname.match(/^\/cryptocrops\/telegram\/captcha\/([A-Za-z0-9_-]+)$/);
+      const directCaptcha = url.pathname.match(/^\/(?:cryptocrops|lightningminer)\/telegram\/captcha\/([A-Za-z0-9_-]+)$/);
       if (request.method === 'GET' && directCaptcha) return withCors(await telegramCaptchaPage(env, directCaptcha[1]));
       if (url.pathname.startsWith('/__router/')) return await routerAdmin(request, env);
+      // Keep AztlaCoin on the stateless backend. Its state is read from
+      // Supabase on every request, which prevents primary/secondary failover
+      // from restoring an older in-memory license list.
+      if (url.pathname === '/aztlacoin' || url.pathname.startsWith('/aztlacoin/') ||
+          url.pathname === '/beemining' || url.pathname.startsWith('/beemining/')) {
+        return withCors(await localApi(request, env));
+      }
       const control = await loadControl(env);
       if (control.mode !== 'secondary') {
         const secondaryRequest = request.clone();
@@ -102,15 +120,16 @@ async function localApi(request, env) {
   if (request.method === 'GET' && path === '/health') return health(env, app);
   if (request.method === 'POST' && path === '/api/auth') return auth(request, env, app);
   if (request.method === 'POST' && path === '/api/heartbeat') return heartbeat(request, env, app);
-  if (app === 'cryptocrops' && request.method === 'POST' && path === '/api/telegram/register') return telegramRegister(request, env);
-  if (app === 'cryptocrops' && request.method === 'POST' && path === '/api/telegram/captcha/create') return telegramCaptchaCreate(request, env);
-  if (app === 'cryptocrops' && request.method === 'GET' && path === '/api/telegram/captcha/status') return telegramCaptchaStatus(request, env);
-  if (app === 'cryptocrops' && request.method === 'POST' && path === '/api/telegram/captcha/solve') return telegramCaptchaSolve(request, env);
-  if (app === 'cryptocrops' && request.method === 'POST' && path === '/api/telegram/captcha/ack') return telegramCaptchaAck(request, env);
-  if (app === 'cryptocrops' && request.method === 'POST' && path === '/api/telegram/captcha/retry') return telegramCaptchaRetry(request, env);
-  const telegramCaptchaProgressMatch = app === 'cryptocrops' && path.match(/^\/api\/telegram\/captcha\/progress\/([A-Za-z0-9_-]+)$/);
+  const telegramApp = app === 'cryptocrops' || app === 'lightningminer';
+  if (telegramApp && request.method === 'POST' && path === '/api/telegram/register') return telegramRegister(request, env, app);
+  if (telegramApp && request.method === 'POST' && path === '/api/telegram/captcha/create') return telegramCaptchaCreate(request, env, app);
+  if (telegramApp && request.method === 'GET' && path === '/api/telegram/captcha/status') return telegramCaptchaStatus(request, env, app);
+  if (telegramApp && request.method === 'POST' && path === '/api/telegram/captcha/solve') return telegramCaptchaSolve(request, env);
+  if (telegramApp && request.method === 'POST' && path === '/api/telegram/captcha/ack') return telegramCaptchaAck(request, env, app);
+  if (telegramApp && request.method === 'POST' && path === '/api/telegram/captcha/retry') return telegramCaptchaRetry(request, env, app);
+  const telegramCaptchaProgressMatch = telegramApp && path.match(/^\/api\/telegram\/captcha\/progress\/([A-Za-z0-9_-]+)$/);
   if (request.method === 'GET' && telegramCaptchaProgressMatch) return telegramCaptchaProgress(env, telegramCaptchaProgressMatch[1]);
-  const telegramCaptchaMatch = app === 'cryptocrops' && path.match(/^\/telegram\/captcha\/([A-Za-z0-9_-]+)$/);
+  const telegramCaptchaMatch = telegramApp && path.match(/^\/telegram\/captcha\/([A-Za-z0-9_-]+)$/);
   if (request.method === 'GET' && telegramCaptchaMatch) return telegramCaptchaPage(env, telegramCaptchaMatch[1]);
   if (request.method === 'POST' && path === '/api/tamper/report') return tamper(request, env, app);
   if (request.method === 'GET' && path === '/api/tamper/report.gif') return tamperGif(request, env, app);
@@ -157,7 +176,7 @@ async function auth(request, env, app) {
   if (binding) return json({ success: false, error: binding });
   lic.session_token = randomToken(); lic.online = true; lic.last_seen_at = now();
   lic.last_page = body.page || ''; lic.last_user_agent = body.user_agent || '';
-  await saveState(env, state);
+  await saveState(env, state, app);
   const bundle = await readValue(env, KEYS.bot[app]) || {};
   return json({ success: true, token: lic.session_token, license: sanitize(lic), settings: s.settings,
     bot: summarize(bundle) });
@@ -174,8 +193,8 @@ async function heartbeat(request, env, app) {
   return json({ success: true, server_time: now(), settings: s.settings });
 }
 
-function requireCryptoRuntime(state, body) {
-  const s = appState(state, 'cryptocrops');
+function requireTelegramRuntime(state, body, app = 'cryptocrops') {
+  const s = appState(state, app);
   const token = String(body.token || '');
   const licenseKey = String(body.license_key || '').trim();
   const lic = s.licenses.find(x => (x.session_token && x.session_token === token) || (licenseKey && x.key === licenseKey));
@@ -225,12 +244,13 @@ async function writeTelegramCaptcha(env, session) {
   await writeValue(env, key, session);
 }
 
-async function telegramRegister(request, env) {
-  const body = await bodyJson(request); const state = await loadState(env); const lic = requireCryptoRuntime(state, body);
+async function telegramRegister(request, env, app = 'cryptocrops') {
+  const body = await bodyJson(request); const state = await loadState(env); const lic = requireTelegramRuntime(state, body, app);
+  const brand = app === 'lightningminer' ? 'LightningMiner' : 'CryptoCrops';
   const token = String(body.telegram_token || '').trim(), chatId = String(body.telegram_chat_id || '').trim();
   if (!token && !chatId) {
     Object.assign(lic, { telegram_token:'', telegram_chat_id:'', telegram_bot_username:'' });
-    await saveState(env, state); return json({ success:true, configured:false });
+    await saveState(env, state, app); return json({ success:true, configured:false });
   }
   if (!token || !chatId) return json({ success:false, error:'Bot token ve Chat ID birlikte gerekli' }, 400);
   const me = await telegramApi(token, 'getMe', {});
@@ -241,49 +261,50 @@ async function telegramRegister(request, env) {
   if (String(chatRow.type || '').toLowerCase() !== 'private') return json({ success:false, error:'Sadece ozel Telegram sohbeti kabul edilir; grup ve kanal yasak' }, 400);
   if (String(chatRow.id) !== chatId) return json({ success:false, error:'Chat ID dogrulanamadi' }, 400);
   Object.assign(lic, { telegram_token:token, telegram_chat_id:chatId, telegram_bot_username:String(me.data && me.data.result && me.data.result.username || ''), telegram_connected_at:now() });
-  await saveState(env, state);
-  await telegramApi(token, 'sendMessage', { chat_id:chatId, text:'✅ Nexus CryptoCrops baglandi. CAPTCHA bildirimleri yalnizca bu ozel sohbete gelecek.' });
+  await saveState(env, state, app);
+  await telegramApi(token, 'sendMessage', { chat_id:chatId, text:`✅ Nexus ${brand} baglandi. CAPTCHA bildirimleri yalnizca bu ozel sohbete gelecek.` });
   return json({ success:true, configured:true, bot_username:lic.telegram_bot_username });
 }
 
-async function telegramCaptchaCreate(request, env) {
-  const body = await bodyJson(request); const state = await loadState(env); const lic = requireCryptoRuntime(state, body);
+async function telegramCaptchaCreate(request, env, app = 'cryptocrops') {
+  const body = await bodyJson(request); const state = await loadState(env); const lic = requireTelegramRuntime(state, body, app);
+  const brand = app === 'lightningminer' ? 'LightningMiner' : 'CryptoCrops';
   const token = String(lic.telegram_token || '').trim(), chatId = String(lic.telegram_chat_id || '').trim();
   if (!token || !chatId) return json({ success:false, error:'Telegram ayarlanmamis' }, 400);
   const siteKey = String(body.site_key || '').trim();
   if (!siteKey || siteKey.length > 180 || !/^[A-Za-z0-9_-]+$/.test(siteKey)) return json({ success:false, error:'hCaptcha site key gecersiz' }, 400);
-  const captchaId = 'cc_' + randomToken().replace(/[^A-Za-z0-9]/g, '').slice(0, 26);
+  const captchaId = (app === 'lightningminer' ? 'lm_' : 'cc_') + randomToken().replace(/[^A-Za-z0-9]/g, '').slice(0, 26);
   const incoming = new URL(request.url);
-  const solveUrl = `${incoming.origin}/cryptocrops/telegram/captcha/${captchaId}`;
-  const session = { captcha_id:captchaId, license_id:String(lic.id || ''), client_id:String(body.client_id || '').trim().slice(0,160), site_key:siteKey, kind:String(body.kind || 'captcha').slice(0,40), page_url:String(body.page_url || '').slice(0,500), status:'waiting', captcha_token:'', created_at:now(), created_epoch:Date.now(), telegram_message_id:'' };
+  const solveUrl = `${incoming.origin}/${app}/telegram/captcha/${captchaId}`;
+  const session = { captcha_id:captchaId, app, license_id:String(lic.id || ''), client_id:String(body.client_id || '').trim().slice(0,160), site_key:siteKey, kind:String(body.kind || 'captcha').slice(0,40), page_url:String(body.page_url || '').slice(0,500), status:'waiting', captcha_token:'', created_at:now(), created_epoch:Date.now(), telegram_message_id:'' };
   await writeTelegramCaptcha(env, session);
-  const sent = await telegramApi(token, 'sendMessage', { chat_id:chatId, text:'🚨 CryptoCrops CAPTCHA acildi. Asagidaki butondan dogrulamayi tamamla.', reply_markup:{ inline_keyboard:[[{ text:'🧩 CAPTCHA COZ', url:solveUrl }]] }, disable_web_page_preview:true });
+  const sent = await telegramApi(token, 'sendMessage', { chat_id:chatId, text:`🚨 ${brand} CAPTCHA acildi. Asagidaki butondan dogrulamayi tamamla.`, reply_markup:{ inline_keyboard:[[{ text:'🧩 CAPTCHA COZ', url:solveUrl }]] }, disable_web_page_preview:true });
   if (!sent.ok) { await writeValue(env, captchaSessionKey(captchaId), null); return json({ success:false, error:'Telegram mesaji gonderilemedi' }, 400); }
   session.telegram_message_id = String(sent.data && sent.data.result && sent.data.result.message_id || '');
   await writeTelegramCaptcha(env, session); return json({ success:true, captcha_id:captchaId, poll_ms:1800, solve_url:solveUrl });
 }
 
-async function telegramCaptchaStatus(request, env) {
-  const url = new URL(request.url); const body = Object.fromEntries(url.searchParams.entries()); const state = await loadState(env); const lic = requireCryptoRuntime(state, body);
+async function telegramCaptchaStatus(request, env, app = 'cryptocrops') {
+  const url = new URL(request.url); const body = Object.fromEntries(url.searchParams.entries()); const state = await loadState(env); const lic = requireTelegramRuntime(state, body, app);
   const session = await readTelegramCaptcha(env, body.captcha_id);
-  if (!session || String(session.license_id || '') !== String(lic.id || '')) return json({ success:false, error:'CAPTCHA oturumu bulunamadi' }, 404);
+  if (!session || String(session.app || 'cryptocrops') !== app || String(session.license_id || '') !== String(lic.id || '')) return json({ success:false, error:'CAPTCHA oturumu bulunamadi' }, 404);
   const solved = session.status === 'solved' && !!session.captcha_token;
   return json({ success:true, status:solved ? 'solved' : String(session.status || 'waiting'), solved, captcha_token:solved ? session.captcha_token : '', site_key:String(session.site_key || ''), kind:String(session.kind || 'captcha') }, 200, { 'Cache-Control':'no-store' });
 }
 
-async function telegramCaptchaAck(request, env) {
-  const body = await bodyJson(request); const state = await loadState(env); const lic = requireCryptoRuntime(state, body);
+async function telegramCaptchaAck(request, env, app = 'cryptocrops') {
+  const body = await bodyJson(request); const state = await loadState(env); const lic = requireTelegramRuntime(state, body, app);
   const session = await readTelegramCaptcha(env, body.captcha_id);
-  if (!session || String(session.license_id || '') !== String(lic.id || '')) return json({ success:false, error:'CAPTCHA oturumu bulunamadi' }, 404);
+  if (!session || String(session.app || 'cryptocrops') !== app || String(session.license_id || '') !== String(lic.id || '')) return json({ success:false, error:'CAPTCHA oturumu bulunamadi' }, 404);
   session.status = 'consumed'; session.consumed_at = now(); session.captcha_token = '';
   if (session.telegram_message_id && lic.telegram_token && lic.telegram_chat_id) await telegramApi(lic.telegram_token, 'deleteMessage', { chat_id:lic.telegram_chat_id, message_id:session.telegram_message_id });
   await writeTelegramCaptcha(env, session); return json({ success:true });
 }
 
-async function telegramCaptchaRetry(request, env) {
-  const body = await bodyJson(request); const state = await loadState(env); const lic = requireCryptoRuntime(state, body);
+async function telegramCaptchaRetry(request, env, app = 'cryptocrops') {
+  const body = await bodyJson(request); const state = await loadState(env); const lic = requireTelegramRuntime(state, body, app);
   const session = await readTelegramCaptcha(env, body.captcha_id);
-  if (!session || String(session.license_id || '') !== String(lic.id || '')) return json({ success:false, error:'CAPTCHA oturumu bulunamadi' }, 404);
+  if (!session || String(session.app || 'cryptocrops') !== app || String(session.license_id || '') !== String(lic.id || '')) return json({ success:false, error:'CAPTCHA oturumu bulunamadi' }, 404);
   if (session.status === 'consumed') return json({ success:true, status:'consumed' });
   session.status = 'waiting'; session.captcha_token = ''; session.retry_at = now();
   await writeTelegramCaptcha(env, session); return json({ success:true, status:'waiting' });
@@ -309,11 +330,30 @@ async function telegramCaptchaSolve(request, env) {
 async function telegramCaptchaPage(env, captchaId) {
   const session = await readTelegramCaptcha(env, captchaId);
   if (!session) return new Response('<h3>CAPTCHA oturumu bulunamadi veya suresi doldu. Botun gonderdigi en yeni baglantiyi ac.</h3>', { status:404, headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store' } });
-  if (session.status === 'consumed') return new Response('<h3>✅ CAPTCHA tamamlandi. Bot devam ediyor.</h3>', { status:200, headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store' } });
+  if (session.status === 'consumed') return new Response('<h3>✅ CAPTCHA tamamlandi. Bu pencere kapanacak.</h3><script>setTimeout(()=>window.close(),350)</script>', { status:200, headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store' } });
   const safeId = String(captchaId || '').replace(/[^A-Za-z0-9_-]/g, '');
-  const clientId = String(session.client_id || '').replace(/[^A-Za-z0-9_-]/g, '');
-  const target = `https://cryptocrops.net/earn/?nexus_telegram=${encodeURIComponent(safeId)}&nexus_client=${encodeURIComponent(clientId)}`;
-  return new Response(null, { status:302, headers:{ Location:target, 'Cache-Control':'no-store', ...CORS } });
+  const siteKey = String(session.site_key || '').replace(/[^A-Za-z0-9_-]/g, '');
+  const captchaApp = session.app === 'lightningminer' ? 'lightningminer' : 'cryptocrops';
+  const captchaBrand = captchaApp === 'lightningminer' ? 'LightningMiner' : 'CryptoCrops';
+  const captchaHost = captchaApp === 'lightningminer' ? 'lightningminer.com' : 'cryptocrops.net';
+  const expiresAt = Number(session.created_epoch || Date.now()) + 900000;
+  const html = `<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nexus ${captchaBrand} CAPTCHA</title><script src="https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&host=${captchaHost}" async defer></script>
+<style>html,body{margin:0;min-height:100%;background:#06130d;color:#eef8ef;font-family:Segoe UI,Arial,sans-serif}body{display:grid;place-items:center;padding:16px;box-sizing:border-box}.card{box-sizing:border-box;width:min(520px,100%);padding:24px;border:1px solid #3f7652;border-radius:20px;background:#0d2618;box-shadow:0 24px 80px #000a}h2{margin:0 0 8px;color:#79e69c;font-size:22px}p{margin:0 0 18px;color:#b8d4c0;line-height:1.5}.timer{float:right;color:#ffd166;font:800 13px Consolas,monospace}.slot{display:grid;place-items:center;min-height:110px;padding:18px 8px;border:1px solid #345e42;border-radius:14px;background:#07150d}.ok{color:#8dffad}.bad{color:#ff9b9b}</style></head>
+<body><main class="card"><span class="timer" id="timer">15:00</span><h2>Nexus ${captchaBrand} CAPTCHA</h2><p id="status">Doğrulamayı tamamla. Sonuç açık olan bota otomatik gönderilecek.</p><div class="slot"><div id="captcha"></div></div></main>
+<script>
+const captchaId=${JSON.stringify(safeId)},siteKey=${JSON.stringify(siteKey)},expiresAt=${JSON.stringify(expiresAt)};
+const statusNode=document.getElementById('status'),timerNode=document.getElementById('timer');let widgetId=null,closed=false;
+function status(text,kind=''){statusNode.textContent=text;statusNode.className=kind;}
+function reset(message){status(message||'CAPTCHA yenilendi; tekrar çöz.','bad');try{if(widgetId!==null)hcaptcha.reset(widgetId);}catch{}}
+async function solved(token){if(closed||!token)return;closed=true;status('Çözüm bota gönderiliyor…');try{const response=await fetch('/${captchaApp}/api/telegram/captcha/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captcha_id:captchaId,captcha_token:token})});const data=await response.json();if(!response.ok||!data.success)throw Error(data.error||'Çözüm gönderilemedi');status('Çözüm bota ulaştı. ${captchaBrand} onayı bekleniyor…','ok');poll();}catch(error){closed=false;reset(error.message||'Sunucuya ulaşılamadı.');}}
+async function poll(){try{const response=await fetch('/${captchaApp}/api/telegram/captcha/progress/'+encodeURIComponent(captchaId),{cache:'no-store'});const data=await response.json();if(data.status==='consumed'){status('✅ Doğrulama tamamlandı. Pencere kapanıyor…','ok');setTimeout(()=>window.close(),450);return;}if(data.status==='waiting'&&closed){closed=false;reset('Çözüm oyunda onaylanmadı; tekrar çöz.');return;}}catch{}setTimeout(poll,1500);}
+function mount(){if(!window.hcaptcha){setTimeout(mount,120);return;}try{widgetId=hcaptcha.render('captcha',{sitekey:siteKey,theme:'dark',callback:solved,'expired-callback':()=>{closed=false;reset('CAPTCHA süresi doldu; tekrar çöz.');},'error-callback':()=>{closed=false;status('hCaptcha yüklenemedi; sayfayı yenile.','bad');}});}catch(error){status('CAPTCHA açılamadı: '+error.message,'bad');}}
+function tick(){const left=Math.max(0,Math.ceil((expiresAt-Date.now())/1000));timerNode.textContent=String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');if(left>0)setTimeout(tick,1000);else status('Bu bağlantının süresi doldu. Botun gönderdiği en yeni bağlantıyı aç.','bad');}
+tick();mount();
+</script></body></html>`;
+  return new Response(html, { status:200, headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-store', ...CORS } });
 }
 
 async function botBundle(request, env, app) {
@@ -342,7 +382,7 @@ async function tamper(request, env, app) {
     user_agent: String(body.user_agent || '').slice(0, 500), reported_at: now() };
   lic.tamper_detected = true; lic.tamper_reason = report.reason; lic.tamper_at = report.reported_at;
   lic.tamper_report = report; lic.active = false; lic.online = false; lic.session_token = '';
-  await saveState(env, state); return json({ success: true, locked: true });
+  await saveState(env, state, app); return json({ success: true, locked: true });
 }
 
 async function tamperGif(request, env, app) {
@@ -367,7 +407,7 @@ async function adminCreate(request, env, app) {
     multi_account: !!body.multi_account, account_id: '', client_id: '', script_id: '',
     allowed_client_id: String(body.allowed_client_id || '').trim(), session_token: '', online: false,
     created_at: now(), last_seen_at: '', last_page: '', tamper_detected: false, tamper_reason: '', tamper_at: '', tamper_report: {} };
-  s.licenses.unshift(lic); await saveState(env, state); return json({ success: true, license: sanitize(lic) });
+  s.licenses.unshift(lic); await saveState(env, state, app); return json({ success: true, license: sanitize(lic) });
 }
 
 async function adminToggle(request, env, app) {
@@ -375,7 +415,7 @@ async function adminToggle(request, env, app) {
   if (!lic) return json({ success: false, error: 'Lisans bulunamadi' });
   if ('active' in body) { if (body.active && lic.tamper_detected) return json({ success: false, error: 'F12 damgasi temizlenmeden aktif edilemez' }); lic.active = !!body.active; }
   if ('multi_account' in body) lic.multi_account = !!body.multi_account; if (body.reset_account) lic.account_id = '';
-  await saveState(env, state); return json({ success: true, license: sanitize(lic) });
+  await saveState(env, state, app); return json({ success: true, license: sanitize(lic) });
 }
 
 async function adminKey(request, env, app) {
@@ -383,21 +423,21 @@ async function adminKey(request, env, app) {
   const key = String(body.key || '').trim(); if (!lic) return json({ success: false, error: 'Lisans bulunamadi' });
   if (!key) return json({ success: false, error: 'Key bos olamaz' });
   if (s.licenses.some(x => x !== lic && x.key === key)) return json({ success: false, error: 'Bu key baska lisansta var' });
-  lic.key = key; await saveState(env, state); return json({ success: true, license: sanitize(lic) });
+  lic.key = key; await saveState(env, state, app); return json({ success: true, license: sanitize(lic) });
 }
 
 async function adminDelete(request, env, app) {
   requireAdmin(request, env); const body = await bodyJson(request); const state = await loadState(env); const s = appState(state, app);
   const before = s.licenses.length; s.licenses = s.licenses.filter(x => x.id !== body.license_id);
   if (KEYS.scripts[app]) { const packages = await readValue(env, KEYS.scripts[app]) || {}; for (const [k,v] of Object.entries(packages)) if (v.license_id === body.license_id) delete packages[k]; await writeValue(env, KEYS.scripts[app], packages); }
-  await saveState(env, state); return json({ success: true, deleted: before - s.licenses.length });
+  await saveState(env, state, app); return json({ success: true, deleted: before - s.licenses.length });
 }
 
 async function adminTamperClear(request, env, app) {
   requireAdmin(request, env); const body = await bodyJson(request); const [state, lic] = await findAdminLicense(env, app, body.license_id);
   if (!lic) return json({ success: false, error: 'Lisans bulunamadi' });
   Object.assign(lic, { tamper_detected:false, tamper_reason:'', tamper_at:'', tamper_report:{}, session_token:'', online:false });
-  await saveState(env, state); return json({ success: true, license: sanitize(lic) });
+  await saveState(env, state, app); return json({ success: true, license: sanitize(lic) });
 }
 
 async function adminBotUpload(request, env, app) {
@@ -407,25 +447,65 @@ async function adminBotUpload(request, env, app) {
   await writeValue(env, KEYS.bot[app], bundle); return json({ success:true, bot:summarize(bundle) });
 }
 
+function scriptKey(app, scriptId) { return 'script:' + app + ':' + String(scriptId || ''); }
+
 async function adminScriptUpload(request, env, app) {
   requireAdmin(request, env); if (!KEYS.scripts[app]) return json({ success:false, error:'Bu uygulama script paketi desteklemiyor' }, 404);
-  const body = await bodyJson(request); const packages = await readValue(env, KEYS.scripts[app]) || {};
-  packages[body.script_id] = { license_id:String(body.license_id || ''), client_id:String(body.client_id || ''), content:String(body.content || ''), updated_at:now() };
-  await writeValue(env, KEYS.scripts[app], packages); return json({ success:true, script_id:body.script_id });
+  const body = await bodyJson(request);
+  if (!String(body.script_id || '').trim()) return json({ success:false, error:'script_id gerekli' }, 400);
+  const pkg = {
+    license_id: String(body.license_id || ''),
+    client_id: String(body.client_id || ''),
+    content: String(body.content || ''),
+    updated_at: now()
+  };
+  // Her script tek satir: yukleme maliyeti script boyutuyla sinirli (O(1)).
+  await writeValue(env, scriptKey(app, body.script_id), pkg);
+  return json({ success:true, script_id:body.script_id });
 }
 
 async function serveScript(request, env, app, scriptId) {
   if (!KEYS.scripts[app]) return json({ success:false, error:'Script bulunamadi' }, 404);
-  const packages = await readValue(env, KEYS.scripts[app]) || {}; const pkg = packages[scriptId] || {};
   const clientId = new URL(request.url).searchParams.get('client_id') || '';
-  if (!pkg.content || String(pkg.client_id || '') !== clientId) return json({ success:false, error:'Script bulunamadi' }, 404);
+
+  let pkg = null;
+  try { pkg = await readValue(env, scriptKey(app, scriptId)); } catch (e) { pkg = null; }
+
+  if (!pkg || !pkg.content) {
+    // Eski surum uyumu: tek blob. Bulunursa yeni satira tasinir (best effort).
+    const packages = await readValue(env, KEYS.scripts[app]) || {};
+    pkg = packages[scriptId] || null;
+    if (pkg && pkg.content) {
+      try { await writeValue(env, scriptKey(app, scriptId), { ...pkg, updated_at: now() }); } catch (e) {}
+    }
+  }
+
+  if (!pkg || !pkg.content || String(pkg.client_id || '') !== clientId) {
+    return json({ success:false, error:'Script bulunamadi' }, 404);
+  }
   return new Response(pkg.content, { headers:{ 'Content-Type':'application/javascript; charset=utf-8', 'Cache-Control':'no-store', ...CORS } });
 }
 
 async function findAdminLicense(env, app, id) { const state = await loadState(env); const s = appState(state, app); return [state, s.licenses.find(x => x.id === id), s]; }
 
-async function loadState(env) { const state = (await readValue(env, KEYS.state)) || {}; ensureState(state); return state; }
-async function saveState(env, state) { await writeValue(env, KEYS.state, state); }
+async function loadState(env) {
+  const state = (await readValue(env, KEYS.state)) || {};
+  ensureState(state);
+  const aztlacoinState = await readValue(env, KEYS.appState.aztlacoin);
+  if (aztlacoinState && typeof aztlacoinState === 'object') {
+    state.aztlacoin = aztlacoinState;
+    state.aztlacoin.licenses ||= [];
+    state.aztlacoin.settings ||= { heartbeat_seconds:30, bind_mode:'first_account' };
+  }
+  return state;
+}
+async function saveState(env, state, app = '') {
+  if (app === 'aztlacoin') {
+    await writeValue(env, KEYS.appState.aztlacoin, appState(state, app));
+    return;
+  }
+  await writeValue(env, KEYS.state, state);
+}
 
 function ensureState(state) {
   state.project ||= 'minerbytsfree'; state.licenses ||= []; state.settings ||= { heartbeat_seconds:30, bind_mode:'first_account' };
@@ -461,7 +541,11 @@ function sanitize(x) { return { id:x.id || '', name:x.name || '', key:x.key || '
   tamper_at:x.tamper_at || '', tamper_report:x.tamper_report || {}, telegram_configured:!!(x.telegram_token && x.telegram_chat_id), created_at:x.created_at || '', last_seen_at:x.last_seen_at || '', last_page:x.last_page || '' }; }
 function summarize(b) { return { name:b.name || '', hash:b.hash || '', version:b.version || 0, updated_at:b.updated_at || '', uploaded:!!b.content }; }
 function requireAdmin(request, env) { if (!env.ADMIN_TOKEN || request.headers.get('X-Admin-Token') !== env.ADMIN_TOKEN) throw new HttpError(401, 'Unauthorized'); }
-function generateKey(app) { const prefix = app === 'zuncia' ? 'ZNC' : app === 'aztlacoin' ? 'AZT' : app === 'lightningminer' ? 'NXL' : 'MBF'; return `${prefix}-${randomHex(2)}-${randomHex(2)}-${randomHex(2)}-${randomHex(2)}`.toUpperCase(); }
+function generateKey(app) {
+  const prefixes = { zuncia:'ZNC', aztlacoin:'AZT', cryptocrops:'CRC', lightningminer:'NXL', beemining:'BEE' };
+  const prefix = prefixes[app] || 'MBF';
+  return `${prefix}-${randomHex(2)}-${randomHex(2)}-${randomHex(2)}-${randomHex(2)}`.toUpperCase();
+}
 function randomHex(bytes) { const a = crypto.getRandomValues(new Uint8Array(bytes)); return [...a].map(x => x.toString(16).padStart(2,'0')).join(''); }
 function randomToken() { const a = crypto.getRandomValues(new Uint8Array(32)); return btoa(String.fromCharCode(...a)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
 async function sha256(text) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join(''); }

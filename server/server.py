@@ -24,12 +24,14 @@ FLASH_BOT_BUNDLE_KEY = "zuncia_bot_bundle"
 AZTLACOIN_BOT_BUNDLE_KEY = "aztlacoin_bot_bundle"
 CROPCROPS_BOT_BUNDLE_KEY = "cryptocrops_bot_bundle"
 LIGHTNING_BOT_BUNDLE_KEY = "lightningminer_bot_bundle"
+BEEMINING_BOT_BUNDLE_KEY = "beemining_bot_bundle"
 CROPCROPS_SCRIPT_PACKAGES_KEY = "cryptocrops_script_packages"
 LIGHTNING_SCRIPT_PACKAGES_KEY = "lightningminer_script_packages"
 FLASH_APP_KEY = "zuncia"
 AZTLACOIN_APP_KEY = "aztlacoin"
 CROPCROPS_APP_KEY = "cryptocrops"
 LIGHTNING_APP_KEY = "lightningminer"
+BEEMINING_APP_KEY = "beemining"
 
 app = FastAPI(title=config.APP_NAME)
 app.add_middleware(
@@ -71,6 +73,11 @@ RUNTIME_STATE: dict[str, Any] = {
         "bot_bundle": {"name": "", "content": "", "hash": "", "version": 0, "updated_at": ""},
         "settings": {"heartbeat_seconds": 30, "bind_mode": "first_account"},
         "script_packages": {},
+    },
+    BEEMINING_APP_KEY: {
+        "licenses": [],
+        "bot_bundle": {"name": "", "content": "", "hash": "", "version": 0, "updated_at": ""},
+        "settings": {"heartbeat_seconds": 30, "bind_mode": "first_account"},
     },
 }
 
@@ -146,6 +153,8 @@ def app_state(app_key: str = "minerbyts") -> dict[str, Any]:
         return RUNTIME_STATE[CROPCROPS_APP_KEY]
     if app_key == LIGHTNING_APP_KEY:
         return RUNTIME_STATE[LIGHTNING_APP_KEY]
+    if app_key == BEEMINING_APP_KEY:
+        return RUNTIME_STATE[BEEMINING_APP_KEY]
     return RUNTIME_STATE
 
 
@@ -158,6 +167,8 @@ def app_label(app_key: str = "minerbyts") -> str:
         return "cryptocrops"
     if app_key == LIGHTNING_APP_KEY:
         return "lightningminer"
+    if app_key == BEEMINING_APP_KEY:
+        return "beemining"
     return "minerbyts"
 
 
@@ -629,6 +640,74 @@ def aztlacoin_admin_bot_upload(payload: BotUploadPayload, x_admin_token: str | N
     return admin_bot_upload_for_app(payload, x_admin_token, AZTLACOIN_APP_KEY)
 
 
+@app.get("/beemining/health")
+def beemining_health() -> dict[str, Any]:
+    ensure_shapes()
+    state = app_state(BEEMINING_APP_KEY)
+    bundle = state.get("bot_bundle") or {}
+    return {"success": True, "project": BEEMINING_APP_KEY, "status": RUNTIME_STATE.get("status", "unknown"), "time": utc_now(), "supabase": bool(SUPABASE), "license_count": len(state.get("licenses") or []), "bot_uploaded": bool(bundle.get("content")), "bot_hash": bundle.get("hash", ""), "last_sync": RUNTIME_STATE.get("last_sync", ""), "storage_error": RUNTIME_STATE.get("storage_error", "")}
+
+
+@app.post("/beemining/api/auth")
+def beemining_api_auth(payload: AuthPayload) -> dict[str, Any]:
+    return api_auth_for_app(payload, BEEMINING_APP_KEY)
+
+
+@app.post("/beemining/api/heartbeat")
+def beemining_api_heartbeat(payload: HeartbeatPayload) -> dict[str, Any]:
+    return api_heartbeat_for_app(payload, BEEMINING_APP_KEY)
+
+
+@app.get("/beemining/api/bot/bundle")
+def beemining_api_bot_bundle(token: str, client_id: str, script_id: str | None = None, account_id: str | None = None) -> dict[str, Any]:
+    return api_bot_bundle_for_app(token, client_id, script_id, account_id, BEEMINING_APP_KEY)
+
+
+@app.get("/beemining/admin/state")
+def beemining_admin_state(x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    require_admin(x_admin_token)
+    ensure_shapes()
+    return {"success": True, "state": app_state(BEEMINING_APP_KEY)}
+
+
+@app.get("/beemining/admin/licenses")
+def beemining_admin_licenses(x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    require_admin(x_admin_token)
+    ensure_shapes()
+    mark_stale_offline()
+    return {"success": True, "licenses": [sanitize_license(x) for x in app_state(BEEMINING_APP_KEY).get("licenses", [])]}
+
+
+@app.post("/beemining/admin/license/create")
+def beemining_admin_license_create(payload: LicenseCreatePayload, x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    return admin_license_create_for_app(payload, x_admin_token, BEEMINING_APP_KEY)
+
+
+@app.post("/beemining/admin/license/toggle")
+def beemining_admin_license_toggle(payload: dict[str, Any], x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    return admin_license_toggle_for_app(payload, x_admin_token, BEEMINING_APP_KEY)
+
+
+@app.post("/beemining/admin/license/key")
+def beemining_admin_license_key(payload: dict[str, Any], x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    return admin_license_key_for_app(payload, x_admin_token, BEEMINING_APP_KEY)
+
+
+@app.post("/beemining/admin/license/delete")
+def beemining_admin_license_delete(payload: dict[str, Any], x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    return admin_license_delete_for_app(payload, x_admin_token, BEEMINING_APP_KEY)
+
+
+@app.post("/beemining/admin/license/tamper-clear")
+def beemining_admin_license_tamper_clear(payload: dict[str, Any], x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    return admin_license_tamper_clear_for_app(payload, x_admin_token, BEEMINING_APP_KEY)
+
+
+@app.post("/beemining/admin/bot/upload")
+def beemining_admin_bot_upload(payload: BotUploadPayload, x_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
+    return admin_bot_upload_for_app(payload, x_admin_token, BEEMINING_APP_KEY)
+
+
 @app.get("/lightningminer/health")
 def lightningminer_health() -> dict[str, Any]:
     ensure_shapes()
@@ -1065,9 +1144,30 @@ def cryptocrops_telegram_captcha_page(captcha_id: str) -> Response:
     if session.get("status") == "consumed":
         return Response("<h3>✅ CAPTCHA tamamlandi. Bot devam ediyor.</h3>", status_code=200, media_type="text/html", headers={"Cache-Control": "no-store"})
     safe_id = "".join(ch for ch in str(captcha_id) if ch.isalnum() or ch in "-_")
-    client_id = "".join(ch for ch in str(session.get("client_id") or "") if ch.isalnum() or ch in "-_")
-    target = f"https://cryptocrops.net/earn/?nexus_telegram={safe_id}&nexus_client={client_id}"
-    return Response(status_code=302, headers={"Location": target, "Cache-Control": "no-store"})
+    site_key = "".join(ch for ch in str(session.get("site_key") or "") if ch.isalnum() or ch in "-_")
+    expires_at = int((float(session.get("created_epoch") or time.time()) + 900) * 1000)
+    html = """<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nexus CryptoCrops CAPTCHA</title><script src="https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&host=cryptocrops.net" async defer></script>
+<style>html,body{margin:0;min-height:100%;background:#06130d;color:#eef8ef;font-family:Segoe UI,Arial,sans-serif}body{display:grid;place-items:center;padding:16px;box-sizing:border-box}.card{box-sizing:border-box;width:min(520px,100%);padding:24px;border:1px solid #3f7652;border-radius:20px;background:#0d2618;box-shadow:0 24px 80px #000a}h2{margin:0 0 8px;color:#79e69c;font-size:22px}p{margin:0 0 18px;color:#b8d4c0;line-height:1.5}.timer{float:right;color:#ffd166;font:800 13px Consolas,monospace}.slot{display:grid;place-items:center;min-height:110px;padding:18px 8px;border:1px solid #345e42;border-radius:14px;background:#07150d}.ok{color:#8dffad}.bad{color:#ff9b9b}</style></head>
+<body><main class="card"><span class="timer" id="timer">15:00</span><h2>Nexus CryptoCrops CAPTCHA</h2><p id="status">Doğrulamayı tamamla. Sonuç açık olan bota otomatik gönderilecek.</p><div class="slot"><div id="captcha"></div></div></main>
+<script>
+const captchaId=__CAPTCHA_ID__,siteKey=__SITE_KEY__,expiresAt=__EXPIRES_AT__;
+const statusNode=document.getElementById('status'),timerNode=document.getElementById('timer');let widgetId=null,closed=false;
+function status(text,kind=''){statusNode.textContent=text;statusNode.className=kind;}
+function reset(message){status(message||'CAPTCHA yenilendi; tekrar çöz.','bad');try{if(widgetId!==null)hcaptcha.reset(widgetId);}catch{}}
+async function solved(token){if(closed||!token)return;closed=true;status('Çözüm bota gönderiliyor…');try{const response=await fetch('/cryptocrops/api/telegram/captcha/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captcha_id:captchaId,captcha_token:token})});const data=await response.json();if(!response.ok||!data.success)throw Error(data.detail||data.error||'Çözüm gönderilemedi');status('Çözüm bota ulaştı. CryptoCrops onayı bekleniyor…','ok');poll();}catch(error){closed=false;reset(error.message||'Sunucuya ulaşılamadı.');}}
+async function poll(){try{const response=await fetch('/cryptocrops/api/telegram/captcha/progress/'+encodeURIComponent(captchaId),{cache:'no-store'});const data=await response.json();if(data.status==='consumed'){status('✅ Doğrulama tamamlandı. Bot devam ediyor.','ok');return;}if(data.status==='waiting'&&closed){closed=false;reset('Çözüm oyunda onaylanmadı; tekrar çöz.');return;}}catch{}setTimeout(poll,1500);}
+function mount(){if(!window.hcaptcha){setTimeout(mount,120);return;}try{widgetId=hcaptcha.render('captcha',{sitekey:siteKey,theme:'dark',callback:solved,'expired-callback':()=>{closed=false;reset('CAPTCHA süresi doldu; tekrar çöz.');},'error-callback':()=>{closed=false;status('hCaptcha yüklenemedi; sayfayı yenile.','bad');}});}catch(error){status('CAPTCHA açılamadı: '+error.message,'bad');}}
+function tick(){const left=Math.max(0,Math.ceil((expiresAt-Date.now())/1000));timerNode.textContent=String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');if(left>0)setTimeout(tick,1000);else status('Bu bağlantının süresi doldu. Botun gönderdiği en yeni bağlantıyı aç.','bad');}
+tick();mount();
+</script></body></html>"""
+    html = (
+        html.replace("__CAPTCHA_ID__", json.dumps(safe_id))
+        .replace("__SITE_KEY__", json.dumps(site_key))
+        .replace("__EXPIRES_AT__", str(expires_at))
+    )
+    return Response(html, status_code=200, media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 def api_auth_for_app(payload: AuthPayload, app_key: str) -> dict[str, Any]:
@@ -1086,7 +1186,10 @@ def api_auth_for_app(payload: AuthPayload, app_key: str) -> dict[str, Any]:
     account_error = validate_account_binding(lic, payload.account_id)
     if account_error:
         return {"success": False, "error": account_error}
-    token = secrets.token_urlsafe(32)
+    # Reuse the valid app session across tabs. Rotating this token on every page
+    # authentication made simultaneous CryptoCrops/shortlink tabs invalidate
+    # each other's heartbeat and enter an endless re-auth loop.
+    token = (str(lic.get("session_token") or "").strip() if app_key == CROPCROPS_APP_KEY else "") or secrets.token_urlsafe(32)
     lic["session_token"] = token
     lic["online"] = True
     lic["last_seen_at"] = utc_now()
@@ -1356,7 +1459,7 @@ def ensure_shapes() -> None:
     RUNTIME_STATE.setdefault("licenses", [])
     RUNTIME_STATE.setdefault("bot_bundle", {"name": "", "content": "", "hash": "", "version": 0, "updated_at": ""})
     RUNTIME_STATE.setdefault("settings", {"heartbeat_seconds": 30, "bind_mode": "first_account"})
-    for app_key in (FLASH_APP_KEY, AZTLACOIN_APP_KEY, CROPCROPS_APP_KEY, LIGHTNING_APP_KEY):
+    for app_key in (FLASH_APP_KEY, AZTLACOIN_APP_KEY, CROPCROPS_APP_KEY, LIGHTNING_APP_KEY, BEEMINING_APP_KEY):
         RUNTIME_STATE.setdefault(app_key, {})
         RUNTIME_STATE[app_key].setdefault("licenses", [])
         RUNTIME_STATE[app_key].setdefault("bot_bundle", {"name": "", "content": "", "hash": "", "version": 0, "updated_at": ""})
@@ -1364,7 +1467,7 @@ def ensure_shapes() -> None:
     RUNTIME_STATE[CROPCROPS_APP_KEY].setdefault("script_packages", {})
     RUNTIME_STATE[CROPCROPS_APP_KEY].setdefault("telegram_captchas", {})
     RUNTIME_STATE[LIGHTNING_APP_KEY].setdefault("script_packages", {})
-    for state in (RUNTIME_STATE, RUNTIME_STATE[FLASH_APP_KEY], RUNTIME_STATE[AZTLACOIN_APP_KEY], RUNTIME_STATE[CROPCROPS_APP_KEY], RUNTIME_STATE[LIGHTNING_APP_KEY]):
+    for state in (RUNTIME_STATE, RUNTIME_STATE[FLASH_APP_KEY], RUNTIME_STATE[AZTLACOIN_APP_KEY], RUNTIME_STATE[CROPCROPS_APP_KEY], RUNTIME_STATE[LIGHTNING_APP_KEY], RUNTIME_STATE[BEEMINING_APP_KEY]):
         for lic in state.get("licenses") or []:
             if not isinstance(lic, dict):
                 continue
@@ -1508,7 +1611,8 @@ def summarize_bot_bundle(app_key: str = "minerbyts") -> dict[str, Any]:
 
 
 def generate_license_key(app_key: str = "minerbyts") -> str:
-    prefix = "ZNC" if app_key == FLASH_APP_KEY else ("AZT" if app_key == AZTLACOIN_APP_KEY else ("NXL" if app_key == LIGHTNING_APP_KEY else "MBF"))
+    prefixes = {FLASH_APP_KEY: "ZNC", AZTLACOIN_APP_KEY: "AZT", CROPCROPS_APP_KEY: "CRC", LIGHTNING_APP_KEY: "NXL", BEEMINING_APP_KEY: "BEE"}
+    prefix = prefixes.get(app_key, "MBF")
     return prefix + "-" + "-".join(secrets.token_hex(2).upper() for _ in range(4))
 
 
@@ -1519,6 +1623,8 @@ def default_bot_name(app_key: str = "minerbyts") -> str:
         return "botazalt.txt"
     if app_key == LIGHTNING_APP_KEY:
         return "BotLig.txt"
+    if app_key == BEEMINING_APP_KEY:
+        return "bot444.txt"
     return "botfree.txt"
 
 
@@ -1583,6 +1689,10 @@ def load_bot_bundle() -> None:
         rows = result.data or []
         if rows and isinstance(rows[0].get("value"), dict):
             RUNTIME_STATE[LIGHTNING_APP_KEY]["bot_bundle"] = rows[0]["value"]
+        result = SUPABASE.table("app_state").select("value").eq("key", BEEMINING_BOT_BUNDLE_KEY).limit(1).execute()
+        rows = result.data or []
+        if rows and isinstance(rows[0].get("value"), dict):
+            RUNTIME_STATE[BEEMINING_APP_KEY]["bot_bundle"] = rows[0]["value"]
         RUNTIME_STATE.pop("bot_storage_error", None)
     except Exception as exc:
         RUNTIME_STATE["bot_storage_error"] = str(exc)
@@ -1645,6 +1755,11 @@ def save_state(force: bool = False) -> None:
     lightning_state["bot_bundle"] = lightning_bot
     lightning_state.pop("script_packages", None)
     payload[LIGHTNING_APP_KEY] = lightning_state
+    beemining_state = dict(payload.get(BEEMINING_APP_KEY) or {})
+    beemining_bot = dict(beemining_state.get("bot_bundle") or {})
+    beemining_bot.pop("content", None)
+    beemining_state["bot_bundle"] = beemining_bot
+    payload[BEEMINING_APP_KEY] = beemining_state
     save_app_state(APP_STATE_KEY, payload, "storage_error")
 
 
@@ -1659,6 +1774,8 @@ def save_bot_bundle(force: bool = False, app_key: str = "minerbyts") -> None:
         save_app_state(CROPCROPS_BOT_BUNDLE_KEY, RUNTIME_STATE[CROPCROPS_APP_KEY].get("bot_bundle") or {}, "cryptocrops_bot_storage_error")
     elif app_key == LIGHTNING_APP_KEY:
         save_app_state(LIGHTNING_BOT_BUNDLE_KEY, RUNTIME_STATE[LIGHTNING_APP_KEY].get("bot_bundle") or {}, "lightning_bot_storage_error")
+    elif app_key == BEEMINING_APP_KEY:
+        save_app_state(BEEMINING_BOT_BUNDLE_KEY, RUNTIME_STATE[BEEMINING_APP_KEY].get("bot_bundle") or {}, "beemining_bot_storage_error")
     else:
         save_app_state(BOT_BUNDLE_KEY, RUNTIME_STATE.get("bot_bundle") or {}, "bot_storage_error")
 
@@ -1685,7 +1802,7 @@ def save_app_state(key: str, value: dict[str, Any], error_key: str) -> None:
 def mark_stale_offline() -> None:
     now = time.time()
     changed = False
-    for state in (RUNTIME_STATE, RUNTIME_STATE.get(FLASH_APP_KEY) or {}, RUNTIME_STATE.get(AZTLACOIN_APP_KEY) or {}, RUNTIME_STATE.get(CROPCROPS_APP_KEY) or {}, RUNTIME_STATE.get(LIGHTNING_APP_KEY) or {}):
+    for state in (RUNTIME_STATE, RUNTIME_STATE.get(FLASH_APP_KEY) or {}, RUNTIME_STATE.get(AZTLACOIN_APP_KEY) or {}, RUNTIME_STATE.get(CROPCROPS_APP_KEY) or {}, RUNTIME_STATE.get(LIGHTNING_APP_KEY) or {}, RUNTIME_STATE.get(BEEMINING_APP_KEY) or {}):
         for lic in state.get("licenses") or []:
             seen = parse_time(lic.get("last_seen_at"))
             if lic.get("online") and seen and now - seen > 120:

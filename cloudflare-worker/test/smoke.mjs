@@ -6,7 +6,8 @@ rows.set('minerbytsfree_runtime', {
   zuncia: { licenses: [], settings: { heartbeat_seconds: 30 } },
   aztlacoin: { licenses: [], settings: { heartbeat_seconds: 30 } },
   cryptocrops: { licenses: [{ id:'1', name:'Test', key:'MBF-TEST', active:true, allowed_client_id:'client-1' }], settings: { heartbeat_seconds:30 } },
-  lightningminer: { licenses: [], settings: { heartbeat_seconds:30 } }
+  lightningminer: { licenses: [{ id:'lm-1', name:'Lightning Test', key:'NXL-TEST', active:true, allowed_client_id:'lm-client-1' }], settings: { heartbeat_seconds:30 } },
+  beemining: { licenses: [], settings: { heartbeat_seconds:30 } }
 });
 rows.set('cryptocrops_bot_bundle', { name:'bot.txt', content:'console.log("ok")', hash:'hash-1', version:1 });
 
@@ -33,6 +34,21 @@ const env = {
   PRIMARY_ORIGIN:'https://primary.invalid', PROJECT_NAME:'minerbytsfree',
   SUPABASE_URL:'https://db.invalid', SUPABASE_SERVICE_KEY:'secret', ADMIN_TOKEN:'admin'
 };
+
+// AztlaCoin must stay on its dedicated Supabase row. A stale Render process
+// may still overwrite the legacy shared blob, but must not make a newly
+// generated AztlaCoin license disappear.
+const aztlaCreate = await worker.fetch(new Request('https://gateway.invalid/aztlacoin/admin/license/create', {
+  method:'POST', headers:{ 'Content-Type':'application/json', 'X-Admin-Token':'admin' },
+  body:JSON.stringify({ name:'Persistent User', allowed_client_id:'azt-client-1' })
+}), env).then(response => response.json());
+if (!aztlaCreate.success || !aztlaCreate.license?.id) throw new Error(`aztlacoin create failed: ${JSON.stringify(aztlaCreate)}`);
+if (!rows.get('aztlacoin_runtime_v1')?.licenses?.some(row => row.id === aztlaCreate.license.id)) throw new Error('aztlacoin was not saved to its dedicated row');
+rows.get('minerbytsfree_runtime').aztlacoin.licenses = [];
+const aztlaList = await worker.fetch(new Request('https://gateway.invalid/aztlacoin/admin/licenses', {
+  headers:{ 'X-Admin-Token':'admin' }
+}), env).then(response => response.json());
+if (!aztlaList.licenses?.some(row => row.id === aztlaCreate.license.id)) throw new Error('stale shared state erased the dedicated aztlacoin license');
 
 const authRequest = new Request('https://gateway.invalid/cryptocrops/api/auth', {
   method:'POST', headers:{ 'Content-Type':'application/json' },
@@ -77,12 +93,12 @@ const parallelCreates = await Promise.all(['farm','faucet'].map(kind => worker.f
 for (const parallel of parallelCreates) {
   if (!parallel.success || !parallel.solve_url) throw new Error(`parallel captcha create failed: ${JSON.stringify(parallel)}`);
   const parallelPage = await worker.fetch(new Request(parallel.solve_url), env);
-  if (parallelPage.status !== 302) throw new Error(`parallel captcha session was overwritten: ${parallelPage.status}`);
+  if (parallelPage.status !== 200) throw new Error(`parallel captcha session was overwritten: ${parallelPage.status}`);
 }
 
 const pageResponse = await worker.fetch(new Request(created.solve_url), env);
-const redirectUrl = pageResponse.headers.get('Location') || '';
-if (pageResponse.status !== 302 || !redirectUrl.startsWith('https://cryptocrops.net/earn/?nexus_telegram=') || !redirectUrl.includes('nexus_client=client-1')) throw new Error(`same-origin captcha redirect failed: ${pageResponse.status} ${redirectUrl}`);
+const pageHtml = await pageResponse.text();
+if (pageResponse.status !== 200 || !pageHtml.includes('Nexus CryptoCrops CAPTCHA') || !pageHtml.includes('/cryptocrops/api/telegram/captcha/solve') || !pageHtml.includes('10000000-ffff-ffff-ffff-000000000001') || !pageHtml.includes('&host=cryptocrops.net')) throw new Error(`standalone captcha page failed: ${pageResponse.status}`);
 
 const captchaToken = 'test-captcha-token-that-is-long-enough';
 const solveResponse = await worker.fetch(new Request('https://gateway.invalid/cryptocrops/api/telegram/captcha/solve', {
@@ -105,5 +121,42 @@ if (!ack.success) throw new Error(`captcha ack failed: ${JSON.stringify(ack)}`);
 const progressResponse = await worker.fetch(new Request(`https://gateway.invalid/cryptocrops/api/telegram/captcha/progress/${created.captcha_id}`), env);
 const progress = await progressResponse.json();
 if (!progress.success || progress.status !== 'consumed') throw new Error(`captcha consume state failed: ${JSON.stringify(progress)}`);
+
+const lightningAuthResponse = await worker.fetch(new Request('https://gateway.invalid/lightningminer/api/auth', {
+  method:'POST', headers:{ 'Content-Type':'application/json' },
+  body:JSON.stringify({ license_key:'NXL-TEST', client_id:'lm-client-1', script_id:'lm-script-1' })
+}), env);
+const lightningAuth = await lightningAuthResponse.json();
+if (!lightningAuth.success || !lightningAuth.token) throw new Error(`lightning auth failed: ${JSON.stringify(lightningAuth)}`);
+const lightningRuntime = { token:lightningAuth.token, license_key:'NXL-TEST', client_id:'lm-client-1', script_id:'lm-script-1' };
+const lightningRegister = await worker.fetch(new Request('https://gateway.invalid/lightningminer/api/telegram/register', {
+  method:'POST', headers:{ 'Content-Type':'application/json' },
+  body:JSON.stringify({ ...lightningRuntime, telegram_token:'123456:TEST_TOKEN', telegram_chat_id:'777' })
+}), env).then(response => response.json());
+if (!lightningRegister.success) throw new Error(`lightning telegram register failed: ${JSON.stringify(lightningRegister)}`);
+const lightningCreated = await worker.fetch(new Request('https://gateway.invalid/lightningminer/api/telegram/captcha/create', {
+  method:'POST', headers:{ 'Content-Type':'application/json' },
+  body:JSON.stringify({ ...lightningRuntime, kind:'mini-game', site_key:'10000000-ffff-ffff-ffff-000000000001', page_url:'https://lightningminer.com/games/play?game=hash-rush' })
+}), env).then(response => response.json());
+if (!lightningCreated.success || !lightningCreated.captcha_id.startsWith('lm_')) throw new Error(`lightning captcha create failed: ${JSON.stringify(lightningCreated)}`);
+const lightningPageResponse = await worker.fetch(new Request(lightningCreated.solve_url), env);
+const lightningPageHtml = await lightningPageResponse.text();
+if (lightningPageResponse.status !== 200 || !lightningPageHtml.includes('Nexus LightningMiner CAPTCHA') || !lightningPageHtml.includes('/lightningminer/api/telegram/captcha/solve') || !lightningPageHtml.includes('&host=lightningminer.com')) throw new Error('lightning standalone captcha page failed');
+
+const beeCreated = await worker.fetch(new Request('https://gateway.invalid/beemining/admin/license/create', {
+  method:'POST', headers:{ 'Content-Type':'application/json', 'X-Admin-Token':'admin' },
+  body:JSON.stringify({ name:'Bee User', allowed_client_id:'bee-client-1' })
+}), env).then(response => response.json());
+if (!beeCreated.success || !beeCreated.license?.key?.startsWith('BEE-')) throw new Error(`beemining create failed: ${JSON.stringify(beeCreated)}`);
+const beeAuth = await worker.fetch(new Request('https://gateway.invalid/beemining/api/auth', {
+  method:'POST', headers:{ 'Content-Type':'application/json' },
+  body:JSON.stringify({ license_key:beeCreated.license.key, client_id:'bee-client-1', script_id:'bee-script-1' })
+}), env).then(response => response.json());
+if (!beeAuth.success || !beeAuth.token) throw new Error(`beemining auth failed: ${JSON.stringify(beeAuth)}`);
+const crossAppAuth = await worker.fetch(new Request('https://gateway.invalid/aztlacoin/api/auth', {
+  method:'POST', headers:{ 'Content-Type':'application/json' },
+  body:JSON.stringify({ license_key:beeCreated.license.key, client_id:'bee-client-1', script_id:'bee-script-1' })
+}), env).then(response => response.json());
+if (crossAppAuth.success) throw new Error('beemining key leaked into aztlacoin namespace');
 
 console.log('cloudflare worker smoke test: ok');
